@@ -23,9 +23,9 @@ export const changePasswordRpcInput = tokenInput.extend({
 }).refine(({ currentPassword, newPassword }) => currentPassword !== newPassword);
 export const eligibilityInput = z.object({ employeeId: id }).strict();
 
-// Reserved for M03; no handlers are registered in M02.
 export const provisionInput = eligibilityInput.extend({ email, initialPassword: password.min(12) });
 export type Role = 'HR_ADMIN' | 'EMPLOYEE';
 export type UserSummary = { id: string; email: string; role: Role; employeeId: string | null };
 export type LoginResult = { accessToken: string; tokenType: 'Bearer'; expiresIn: number; user: UserSummary };
 export type AuthFailure = 'INVALID_CREDENTIALS' | 'INVALID_CURRENT_PASSWORD' | 'UNAUTHENTICATED' | 'FORBIDDEN' | 'VALIDATION_ERROR' | 'SERVICE_UNAVAILABLE';
+export type EmployeeFailure = 'EMPLOYEE_NOT_FOUND' | 'EMPLOYEE_NUMBER_EXISTS' | 'EMAIL_EXISTS' | 'EMPLOYEE_INACTIVE' | 'PROVISIONING_INCOMPLETE' | 'DEACTIVATION_INCOMPLETE';

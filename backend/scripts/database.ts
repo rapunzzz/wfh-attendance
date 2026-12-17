@@ -4,6 +4,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { DataSource } from 'typeorm';
 import { InitialAuth1760000000000 } from '../apps/auth-service/src/migrations/initial-auth.js';
 import { InitialEmployee1760000000000 } from '../apps/employee-service/src/migrations/initial-employee.js';
+import { EmployeeLifecycle1760000000001 } from '../apps/auth-service/src/migrations/employee-lifecycle.js';
+import { EmployeeAudit1760000000001 } from '../apps/employee-service/src/migrations/employee-audit.js';
 import { loadEnvironment } from '../libs/common/src/config.js';
 import { databaseConnection, databaseCredentials, databaseOwners, dataSourceOptions } from '../libs/common/src/database.js';
 
@@ -42,8 +44,11 @@ async function bootstrap() {
 }
 
 async function migrate() {
-  for (const [owner, migration] of [['AUTH', InitialAuth1760000000000], ['EMPLOYEE', InitialEmployee1760000000000]] as const) {
-    const source = await new DataSource({ ...dataSourceOptions(owner), migrations: [migration] }).initialize();
+  for (const [owner, migrations] of [
+    ['AUTH', [InitialAuth1760000000000, EmployeeLifecycle1760000000001]],
+    ['EMPLOYEE', [InitialEmployee1760000000000, EmployeeAudit1760000000001]],
+  ] as const) {
+    const source = await new DataSource({ ...dataSourceOptions(owner), migrations: [...migrations] }).initialize();
     try {
       // MySQL DDL commits implicitly; these migrations are safe to resume after partial execution.
       const applied = await source.runMigrations({ transaction: 'none' });

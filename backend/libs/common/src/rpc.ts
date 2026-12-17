@@ -4,7 +4,7 @@ import { ClientProxyFactory, RpcException, Transport } from '@nestjs/microservic
 import type { TcpOptions } from '@nestjs/microservices';
 import { firstValueFrom, timeout } from 'rxjs';
 import { z } from 'zod';
-import type { AuthFailure } from '../../contracts/src/auth.js';
+import type { AuthFailure, EmployeeFailure } from '../../contracts/src/auth.js';
 import { port, secret } from './config.js';
 
 type Target = 'AUTH' | 'EMPLOYEE';
@@ -55,7 +55,7 @@ export class InternalClient {
   }
 }
 
-export function rpcFailure(code: AuthFailure) {
+export function rpcFailure(code: AuthFailure | EmployeeFailure) {
   return new RpcException({ code });
 }
 

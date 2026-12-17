@@ -9,7 +9,7 @@ npm ci
 npm run setup:local
 ```
 
-Setup creates repository-root `.env` and `.local/tls/` with generated secrets and certificates. It preserves an existing `.env`; use the root `.env.example` as a checklist if you already have one. Use `ENV_FILE` for a different local config. Keep `.env`, the demo password, and private keys out of Git and shared logs.
+Setup creates repository-root `.env` and `.local/tls/` with generated secrets and certificates. If `.env` already exists, setup adds any missing Employee link keys without overwriting existing values. For an existing database, rerun `setup:local` and `db:migrate` before restarting the apps. Keep `.env`, the demo password, and private keys out of Git and shared logs.
 
 ## 2. Set up MySQL 8.4
 
@@ -44,6 +44,8 @@ The Gateway binds to `http://127.0.0.1:3000`; Auth and Employee bind to loopback
 
 ### Auth API
 
+Open [Swagger UI](http://127.0.0.1:3000/api/docs) in development. Run login, then paste the returned `accessToken` into **Authorize** (without the `Bearer` prefix). Use a demo HR account to try Employee endpoints.
+
 | Method | Route | Input | Success |
 |---|---|---|---|
 | POST | `/api/auth/login` | JSON `{ "email": "hr@example.test", "password": "<DEMO_PASSWORD>" }` | `200`: `accessToken`, `tokenType`, `expiresIn`, `user` |
@@ -54,6 +56,20 @@ The Gateway binds to `http://127.0.0.1:3000`; Auth and Employee bind to loopback
 The new password must differ from the current password and be 12–256 characters long. Sign in again with the new password after a successful change. No `.env` or seed changes are needed.
 
 Tokens last 15 minutes. Logout revokes the current session, so the same token returns `401` on `/api/auth/me` even before it expires.
+
+### Employee API
+
+All employee routes require `HR_ADMIN`.
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/employees?page=1&limit=20` | List employees, including pending and inactive profiles |
+| GET | `/api/employees/:id` | Read an employee profile |
+| POST | `/api/employees` | Create a profile and an employee login using `initialPassword` (12–256 characters) |
+| PATCH | `/api/employees/:id` | Update `fullName`, `department`, `position`, or `joinedAt` |
+| DELETE | `/api/employees/:id` | Deactivate the employee and revoke their sessions |
+
+Use a date in `YYYY-MM-DD` format. Employee numbers are normalized to uppercase and login emails to lowercase; neither can be changed by `PATCH`. If create returns `PROVISIONING_INCOMPLETE`, retry with the same number, email, and original password. If the profile is already active, a duplicate create returns `409`; use the list to check its status. If deactivate returns `DEACTIVATION_INCOMPLETE`, repeat the same request to finish syncing the Auth account. The profile stays inactive in the meantime.
 
 ## 4. Verify
 
