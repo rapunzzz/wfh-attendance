@@ -1,6 +1,8 @@
 import { Controller, Inject, Logger } from '@nestjs/common';
-import { MessagePattern, Payload } from '@nestjs/microservices';
+import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import { z } from 'zod';
 import { EMPLOYEE_ELIGIBILITY, eligibilityInput } from '../../../libs/contracts/src/auth.js';
+import { EMPLOYEE, createEmployee, employeeId, employeePage, hrActor, updateEmployee } from '../../../libs/contracts/src/employee.js';
 import { secret } from '../../../libs/common/src/config.js';
 import { internalRequest, rpcFailure } from '../../../libs/common/src/rpc.js';
 import { EmployeeServiceService } from './employee-service.service.js';
@@ -8,9 +10,56 @@ import { EmployeeServiceService } from './employee-service.service.js';
 @Controller()
 export class EmployeeServiceController {
   private readonly authKey = secret('AUTH_EMPLOYEE_KEY');
+  private readonly gatewayKey = secret('GATEWAY_EMPLOYEE_KEY');
   private readonly logger = new Logger(EmployeeServiceController.name);
 
   constructor(@Inject(EmployeeServiceService) private readonly employee: EmployeeServiceService) {}
+
+  @MessagePattern(EMPLOYEE.list)
+  list(@Payload() raw: unknown) {
+    return this.hr(EMPLOYEE.list, raw, employeePage, ({ page, limit }) => this.employee.list(page, limit));
+  }
+
+  @MessagePattern(EMPLOYEE.get)
+  get(@Payload() raw: unknown) {
+    return this.hr(EMPLOYEE.get, raw, employeeId, (input) => this.employee.get(input.employeeId));
+  }
+
+  @MessagePattern(EMPLOYEE.create)
+  create(@Payload() raw: unknown) {
+    return this.hr(EMPLOYEE.create, raw, createEmployee, (input, actor) => this.employee.create(input, actor));
+  }
+
+  @MessagePattern(EMPLOYEE.update)
+  update(@Payload() raw: unknown) {
+    return this.hr(EMPLOYEE.update, raw, employeeId.extend({ changes: updateEmployee }),
+      (input, actor) => this.employee.update(input.employeeId, input.changes, actor));
+  }
+
+  @MessagePattern(EMPLOYEE.deactivate)
+  deactivate(@Payload() raw: unknown) {
+    return this.hr(EMPLOYEE.deactivate, raw, employeeId, async (input, actor) => {
+      await this.employee.deactivate(input.employeeId, actor);
+      return { ok: true };
+    });
+  }
+
+  private async hr<T, R>(operation: string, raw: unknown, schema: z.ZodType<T>,
+    action: (input: T, actor: { id: string; correlationId: string }) => Promise<R>) {
+    const { input: request, correlationId } = internalRequest(raw, this.gatewayKey, z.object({ actor: z.unknown(), data: schema }).strict());
+    const actor = hrActor.safeParse(request.actor);
+    if (!actor.success) throw rpcFailure('FORBIDDEN');
+    const start = performance.now();
+    let outcome = 'success';
+    try {
+      return await action(request.data, { id: actor.data.id, correlationId });
+    } catch (error) {
+      outcome = 'failed';
+      throw error instanceof RpcException ? error : rpcFailure('SERVICE_UNAVAILABLE');
+    } finally {
+      this.logger.log({ event: 'EMPLOYEE_RPC', operation, correlationId, outcome, durationMs: Math.round(performance.now() - start) });
+    }
+  }
 
   @MessagePattern(EMPLOYEE_ELIGIBILITY)
   async eligibility(@Payload() raw: unknown) {

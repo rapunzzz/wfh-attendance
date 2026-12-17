@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -31,9 +32,14 @@ for (const service of ['auth', 'employee']) {
     '-set_serial', `0x${randomBytes(16).toString('hex')}`, '-days', '365', '-sha256',
     '-extfile', `${service}.ext`, '-out', `${service}.crt`);
 }
+const linkKeys = ['GATEWAY_EMPLOYEE_KEY', 'EMPLOYEE_AUTH_KEY'];
 if (!existsSync(env)) {
   const keys = ['DB_ADMIN_PASSWORD', 'AUTH_DB_PASSWORD', 'EMPLOYEE_DB_PASSWORD', 'ATTENDANCE_DB_PASSWORD',
-    'JWT_SECRET', 'GATEWAY_AUTH_KEY', 'AUTH_EMPLOYEE_KEY', 'DEMO_PASSWORD'];
+    'JWT_SECRET', 'GATEWAY_AUTH_KEY', 'AUTH_EMPLOYEE_KEY', 'DEMO_PASSWORD', ...linkKeys];
   writeFileSync(env, keys.map((key) => `${key}=${random()}`).join('\n') + '\n', { flag: 'wx', mode: 0o600 });
+} else {
+  const existing = parseEnv(readFileSync(env, 'utf8'));
+  const missing = linkKeys.filter((key) => !(key in existing));
+  if (missing.length) appendFileSync(env, '\n' + missing.map((key) => `${key}=${random()}`).join('\n') + '\n');
 }
-console.log('Local .env and internal TLS certificates are ready. Existing files were preserved.');
+console.log('Local .env and TLS certificates are ready. Existing values were preserved.');

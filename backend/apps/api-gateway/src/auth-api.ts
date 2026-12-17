@@ -6,26 +6,34 @@ import {
 import type { CanActivate, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import { ApiBearerAuth, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { SwaggerBody } from './swagger-body.js';
 import type { Request, RequestHandler } from 'express';
 import { AUTH, changePasswordInput, loginInput } from '../../../libs/contracts/src/auth.js';
-import type { AuthFailure, LoginResult, Role, UserSummary } from '../../../libs/contracts/src/auth.js';
+import type { AuthFailure, EmployeeFailure, LoginResult, Role, UserSummary } from '../../../libs/contracts/src/auth.js';
 import { InternalClient } from '../../../libs/common/src/rpc.js';
 
-type AuthRequest = Request & { correlationId: string; user?: UserSummary };
+export type AuthRequest = Request & { correlationId: string; user?: UserSummary };
 export const AUTH_CLIENT = Symbol('AUTH_CLIENT');
 const ROLE_METADATA = Symbol('ROLES');
 export const RequireRoles = (...roles: Role[]) => SetMetadata(ROLE_METADATA, roles);
 
-const failures: Record<AuthFailure, [number, string]> = {
+const failures: Record<AuthFailure | EmployeeFailure, [number, string]> = {
   INVALID_CREDENTIALS: [401, 'Invalid email or password.'],
   INVALID_CURRENT_PASSWORD: [400, 'Current password is incorrect.'],
   UNAUTHENTICATED: [401, 'Valid credentials are required.'],
   FORBIDDEN: [403, 'Access is forbidden.'],
   VALIDATION_ERROR: [400, 'Invalid request body.'],
   SERVICE_UNAVAILABLE: [503, 'A required service is temporarily unavailable.'],
+  EMPLOYEE_NOT_FOUND: [404, 'Employee not found.'],
+  EMPLOYEE_NUMBER_EXISTS: [409, 'Employee number already exists.'],
+  EMAIL_EXISTS: [409, 'Email already exists.'],
+  EMPLOYEE_INACTIVE: [409, 'Employee is inactive.'],
+  PROVISIONING_INCOMPLETE: [503, 'Account setup is incomplete. Retry with the same employee number and email.'],
+  DEACTIVATION_INCOMPLETE: [503, 'Account deactivation was not confirmed. Retry the same request.'],
 };
 
-function failure(code: AuthFailure, correlationId: string) {
+export function failure(code: AuthFailure | EmployeeFailure, correlationId: string) {
   const [status, message] = failures[code];
   return new HttpException({ code, message, correlationId }, status);
 }
@@ -35,11 +43,11 @@ export const authRequestContext: RequestHandler = (req, res, next) => {
   const correlationId = randomUUID();
   (req as AuthRequest).correlationId = correlationId;
   res.setHeader('X-Correlation-ID', correlationId);
-  if (/^\/api\/auth(?:\/|$)/.test(req.path)) {
+  if (/^\/api\/(auth|employees)(?:\/|$)/.test(req.path)) {
     res.setHeader('Cache-Control', 'no-store');
     const start = performance.now();
     res.once('finish', () => logger.log({
-      event: 'AUTH_HTTP', correlationId, method: req.method,
+      event: 'API_HTTP', correlationId, method: req.method,
       status: res.statusCode, durationMs: Math.round(performance.now() - start),
     }));
   }
@@ -83,6 +91,7 @@ export class SessionGuard implements CanActivate {
   }
 }
 
+@ApiTags('Auth')
 @Controller('auth')
 export class AuthApiController {
   constructor(@Inject(GatewayAuth) private readonly auth: GatewayAuth) {}
@@ -90,6 +99,8 @@ export class AuthApiController {
   @Post('login')
   @HttpCode(200)
   @UseGuards(ThrottlerGuard)
+  @SwaggerBody(loginInput)
+  @ApiResponse({ status: 200, description: 'Returns accessToken, tokenType, expiresIn and user' })
   login(@Body() body: unknown, @Req() req: AuthRequest) {
     const input = loginInput.safeParse(body);
     if (!input.success) throw failure('VALIDATION_ERROR', req.correlationId);
@@ -97,6 +108,7 @@ export class AuthApiController {
   }
 
   @Get('me')
+  @ApiBearerAuth()
   @UseGuards(SessionGuard)
   @RequireRoles('HR_ADMIN', 'EMPLOYEE')
   me(@Req() req: AuthRequest) {
@@ -104,12 +116,15 @@ export class AuthApiController {
   }
 
   @Post('logout')
+  @ApiBearerAuth()
   @HttpCode(204)
   async logout(@Req() req: AuthRequest) {
     await this.auth.call(AUTH.logout, { token: bearer(req) }, req.correlationId);
   }
 
   @Post('change-password')
+  @ApiBearerAuth()
+  @SwaggerBody(changePasswordInput)
   @HttpCode(204)
   @UseGuards(ThrottlerGuard)
   async changePassword(@Body() body: unknown, @Req() req: AuthRequest) {
