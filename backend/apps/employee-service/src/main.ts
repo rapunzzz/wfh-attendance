@@ -1,17 +1,12 @@
+import { ConsoleLogger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { loadEnvironment } from '../../../libs/common/src/config.js';
+import { serverOptions } from '../../../libs/common/src/rpc.js';
 import { EmployeeServiceModule } from './employee-service.module.js';
-import { Transport } from '@nestjs/microservices';
 
-async function bootstrap() {
-  const app = await NestFactory.createMicroservice(EmployeeServiceModule, {
-    transport: Transport.TCP,
-    options: {
-      host: '0.0.0.0',
-      port: 3002,
-    },
-  });
-
-  await app.listen();
-}
-
-await bootstrap();
+loadEnvironment();
+const app = await NestFactory.createMicroservice(EmployeeServiceModule, {
+  ...serverOptions('EMPLOYEE'), logger: new ConsoleLogger({ json: true }),
+});
+app.enableShutdownHooks();
+await app.listen();

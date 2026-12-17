@@ -9,21 +9,20 @@
   "scripts": {
     "build": "nest build api-gateway",
     "build:all": "nest build api-gateway && nest build auth-service && nest build employee-service && nest build attendance-service",
-
+    "typecheck": "tsc --noEmit -p tsconfig.check.json",
+    "setup:local": "tsx scripts/setup-local.ts",
+    "db:bootstrap": "tsx scripts/database.ts bootstrap",
+    "db:migrate": "tsx scripts/database.ts migrate",
+    "db:seed": "tsx scripts/database.ts seed",
     "format": "prettier --write \"apps/**/*.ts\" \"libs/**/*.ts\"",
-
     "start": "nest start api-gateway",
     "start:dev": "nest start api-gateway --watch",
-
     "start:gateway": "nest start api-gateway --watch",
     "start:auth": "nest start auth-service --watch",
     "start:employee": "nest start employee-service --watch",
     "start:attendance": "nest start attendance-service --watch",
-
     "start:prod": "node dist/apps/api-gateway/main.js",
-
-    "lint": "oxlint --type-aware apps/ libs/",
-
+    "lint": "oxlint --type-aware apps/ libs/ scripts/",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
@@ -31,14 +30,21 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts"
   },
   "dependencies": {
+    "@nestjs/authentication": "^1.0.0",
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.0.1",
     "@nestjs/microservices": "^12.7.2",
     "@nestjs/observe": "^0.3.0",
     "@nestjs/platform-express": "^12.0.1",
+    "@nestjs/throttler": "^6.8.0",
+    "@nestjs/typeorm": "^12.0.3",
+    "jose": "^6.3.1",
+    "mysql2": "^3.27.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "typeorm": "^1.1.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.0",
@@ -57,6 +63,7 @@
     "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",
     "tsconfig-paths-webpack-plugin": "^4.2.0",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.2",
     "vite": "^8.0.0",
     "vitest": "^4.1.2",

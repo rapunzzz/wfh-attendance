@@ -9,13 +9,13 @@ coverage/
 .env
 .env.*
 !.env.example
-
 # Logs
 *.log
 
 # Local storage
 uploads/
 mysql-data/
+.local/
 
 # Operating system
 .DS_Store
@@ -23,3 +23,8 @@ Thumbs.db
 
 # Internal planning documents
 .planning/
+docs/
+
+# Local development tooling
+/backend/.agents/
+/backend/AGENTS.md
