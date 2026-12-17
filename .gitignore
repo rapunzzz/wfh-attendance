@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build
+dist/
+coverage/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Local storage
+uploads/
+mysql-data/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Internal planning documents
+.planning/
