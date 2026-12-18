@@ -5,10 +5,28 @@ import type { TcpOptions } from '@nestjs/microservices';
 import { firstValueFrom, timeout } from 'rxjs';
 import { z } from 'zod';
 import type { AuthFailure, EmployeeFailure } from '../../contracts/src/auth.js';
+import type { AttendanceFailure } from '../../contracts/src/attendance.js';
 import { port, secret } from './config.js';
 
-type Target = 'AUTH' | 'EMPLOYEE';
-const defaults = { AUTH: 3001, EMPLOYEE: 3002 };
+type Target = 'AUTH' | 'EMPLOYEE' | 'ATTENDANCE';
+const defaults = { AUTH: 3001, EMPLOYEE: 3002, ATTENDANCE: 3003 };
+
+export function serverTls(target: Target) {
+  return {
+    cert: readFileSync(process.env[`${target}_TLS_CERT`] ?? `../.local/tls/${target.toLowerCase()}.crt`),
+    key: readFileSync(process.env[`${target}_TLS_KEY`] ?? `../.local/tls/${target.toLowerCase()}.key`),
+    minVersion: 'TLSv1.2' as const,
+  };
+}
+
+export function clientTls(target: Target) {
+  return {
+    ca: readFileSync(process.env.INTERNAL_TLS_CA ?? '../.local/tls/ca.crt'),
+    servername: `${target.toLowerCase()}-service`,
+    minVersion: 'TLSv1.2' as const,
+    rejectUnauthorized: true,
+  };
+}
 
 export function serverOptions(target: Target): TcpOptions {
   return {
@@ -16,11 +34,7 @@ export function serverOptions(target: Target): TcpOptions {
     options: {
       host: process.env.SERVICE_BIND_HOST ?? '127.0.0.1',
       port: port(`${target}_PORT`, defaults[target]),
-      tlsOptions: {
-        cert: readFileSync(process.env[`${target}_TLS_CERT`] ?? `../.local/tls/${target.toLowerCase()}.crt`),
-        key: readFileSync(process.env[`${target}_TLS_KEY`] ?? `../.local/tls/${target.toLowerCase()}.key`),
-        minVersion: 'TLSv1.2',
-      },
+      tlsOptions: serverTls(target),
     },
   };
 }
@@ -36,12 +50,7 @@ export class InternalClient {
       options: {
         host: process.env[`${target}_HOST`] ?? '127.0.0.1',
         port: port(`${target}_PORT`, defaults[target]),
-        tlsOptions: {
-          ca: readFileSync(process.env.INTERNAL_TLS_CA ?? '../.local/tls/ca.crt'),
-          servername: `${target.toLowerCase()}-service`,
-          minVersion: 'TLSv1.2',
-          rejectUnauthorized: true,
-        },
+        tlsOptions: clientTls(target),
       },
     });
   }
@@ -55,7 +64,7 @@ export class InternalClient {
   }
 }
 
-export function rpcFailure(code: AuthFailure | EmployeeFailure) {
+export function rpcFailure(code: AuthFailure | EmployeeFailure | AttendanceFailure) {
   return new RpcException({ code });
 }
 
@@ -64,10 +73,15 @@ const envelope = z.object({ key: z.string().max(512), correlationId: z.uuid(), i
 export function internalRequest<T>(raw: unknown, expectedKey: string, schema: z.ZodType<T>) {
   const parsed = envelope.safeParse(raw);
   if (!parsed.success) throw rpcFailure('FORBIDDEN');
-  const key = Buffer.from(parsed.data.key);
-  const expected = Buffer.from(expectedKey);
-  if (key.length !== expected.length || !timingSafeEqual(key, expected)) throw rpcFailure('FORBIDDEN');
+  if (!matchesInternalKey(parsed.data.key, expectedKey)) throw rpcFailure('FORBIDDEN');
   const input = schema.safeParse(parsed.data.input);
   if (!input.success) throw rpcFailure('VALIDATION_ERROR');
   return { input: input.data, correlationId: parsed.data.correlationId };
+}
+
+export function matchesInternalKey(value: unknown, expectedKey: string) {
+  if (typeof value !== 'string' || value.length > 512) return false;
+  const key = Buffer.from(value);
+  const expected = Buffer.from(expectedKey);
+  return key.length === expected.length && timingSafeEqual(key, expected);
 }

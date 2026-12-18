@@ -43,7 +43,7 @@ export const authRequestContext: RequestHandler = (req, res, next) => {
   const correlationId = randomUUID();
   (req as AuthRequest).correlationId = correlationId;
   res.setHeader('X-Correlation-ID', correlationId);
-  if (/^\/api\/(auth|employees)(?:\/|$)/.test(req.path)) {
+  if (/^\/api\/(auth|employees|attendances)(?:\/|$)/.test(req.path)) {
     res.setHeader('Cache-Control', 'no-store');
     const start = performance.now();
     res.once('finish', () => logger.log({

@@ -4,6 +4,6 @@ Backend for a work-from-home attendance system, built with NestJS, TypeScript, a
 
 ## Local development
 
-The API Gateway exposes authentication and HR employee management. The Auth Service manages accounts and sessions; the Employee Service manages employee profiles and eligibility.
+The API Gateway exposes authentication, HR employee management, and employee check-in/check-out. The Attendance Service stores attendance in MySQL and keeps photo evidence in a private local folder.
 
 See the [backend setup guide](backend/README.md) to start MySQL, create demo accounts, and try the API in Swagger.

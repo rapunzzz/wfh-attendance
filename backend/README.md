@@ -9,7 +9,7 @@ npm ci
 npm run setup:local
 ```
 
-Setup creates repository-root `.env` and `.local/tls/` with generated secrets and certificates. If `.env` already exists, setup adds any missing Employee link keys without overwriting existing values. For an existing database, rerun `setup:local` and `db:migrate` before restarting the apps. Keep `.env`, the demo password, and private keys out of Git and shared logs.
+Setup creates repository-root `.env` and `.local/tls/` with generated secrets and certificates. If `.env` already exists, setup adds missing internal link keys without overwriting existing values. For an existing database, rerun `setup:local` and `db:migrate` before restarting the apps. Keep `.env`, the demo password, and private keys out of Git and shared logs.
 
 ## 2. Set up MySQL 8.4
 
@@ -27,20 +27,21 @@ npm run db:seed
 ```
 
 - **Bootstrap** creates `auth_db`, `employee_db`, and `attendance_db`, and grants each dedicated account access only to its own database. Use dedicated accounts; the script does not change existing passwords or revoke existing grants.
-- **Migrate** applies the Auth and Employee migrations. `attendance_db` is provisioned but currently unused.
+- **Migrate** applies the Auth, Employee, and Attendance migrations.
 - **Seed** is optional and for local testing only. It creates `hr@example.test` (`HR_ADMIN`) and `employee1@example.test` / `employee2@example.test` (`EMPLOYEE`). Their initial password is the value assigned to `DEMO_PASSWORD` in `.env`. Repeating the seed does not reset existing passwords or employee status.
 
 ## 3. Start the services
 
-In three separate terminals, each from `backend/`:
+In four separate terminals, each from `backend/`:
 
 ```sh
 npm run start:employee
 npm run start:auth
+npm run start:attendance
 npm run start:gateway
 ```
 
-The Gateway binds to `http://127.0.0.1:3000`; Auth and Employee bind to loopback TLS/TCP ports `3001` and `3002`. Stop with Ctrl+C. These defaults are for local testing. Use HTTPS at the public edge for any non-loopback deployment and keep the TCP services private. Non-loopback MySQL connections require `DB_TLS_CA` for server identity verification.
+The Gateway binds to `http://127.0.0.1:3000`. Auth, Employee, and Attendance bind to loopback TLS/TCP ports `3001`–`3003`. Attendance also uses loopback HTTPS port `3004` for uploads. Stop with Ctrl+C. Keep service ports private and use HTTPS at the public edge for any non-loopback deployment. Non-loopback MySQL connections require `DB_TLS_CA` for server identity verification.
 
 ### Auth API
 
@@ -70,6 +71,20 @@ All employee routes require `HR_ADMIN`.
 | DELETE | `/api/employees/:id` | Deactivate the employee and revoke their sessions |
 
 Use a date in `YYYY-MM-DD` format. Employee numbers are normalized to uppercase and login emails to lowercase; neither can be changed by `PATCH`. If create returns `PROVISIONING_INCOMPLETE`, retry with the same number, email, and original password. If the profile is already active, a duplicate create returns `409`; use the list to check its status. If deactivate returns `DEACTIVATION_INCOMPLETE`, repeat the same request to finish syncing the Auth account. The profile stays inactive in the meantime.
+
+### Attendance API
+
+Log in as an active `EMPLOYEE` and use **Authorize** in Swagger. For check-in and check-out, attach a different JPEG or PNG (up to 5 MiB) in the multipart field `photo`. Use synthetic images when testing.
+
+| Method | Route | Success |
+|---|---|---|
+| GET | `/api/attendances/me/today` | `200`: `NOT_CHECKED_IN`, `CHECKED_IN`, or `COMPLETED` |
+| POST | `/api/attendances/check-in` | `201`: today's check-in and employee snapshot |
+| POST | `/api/attendances/check-out` | `200`: today's completed attendance |
+
+Attendance uses server timestamps in UTC and dates in `Asia/Jakarta`. Check-out needs a check-in on the same Jakarta date. If a request times out, check `/me/today` before retrying.
+
+Photos are normalized to JPEG and stored in `.local/attendance-photos/` at the repository root, outside any public route. To change the folder, set `ATTENDANCE_UPLOAD_DIR` to an absolute path or a path relative to `backend/`. Back up this directory with `attendance_db` to preserve evidence. If a crash or database disconnect leaves a write's outcome unknown, the service keeps the file; verify it has no database reference before removing it.
 
 ## 4. Verify
 

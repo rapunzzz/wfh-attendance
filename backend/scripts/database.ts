@@ -6,6 +6,7 @@ import { InitialAuth1760000000000 } from '../apps/auth-service/src/migrations/in
 import { InitialEmployee1760000000000 } from '../apps/employee-service/src/migrations/initial-employee.js';
 import { EmployeeLifecycle1760000000001 } from '../apps/auth-service/src/migrations/employee-lifecycle.js';
 import { EmployeeAudit1760000000001 } from '../apps/employee-service/src/migrations/employee-audit.js';
+import { InitialAttendance1760000000000 } from '../apps/attendance-service/src/migrations/initial-attendance.js';
 import { loadEnvironment } from '../libs/common/src/config.js';
 import { databaseConnection, databaseCredentials, databaseOwners, dataSourceOptions } from '../libs/common/src/database.js';
 
@@ -47,6 +48,7 @@ async function migrate() {
   for (const [owner, migrations] of [
     ['AUTH', [InitialAuth1760000000000, EmployeeLifecycle1760000000001]],
     ['EMPLOYEE', [InitialEmployee1760000000000, EmployeeAudit1760000000001]],
+    ['ATTENDANCE', [InitialAttendance1760000000000]],
   ] as const) {
     const source = await new DataSource({ ...dataSourceOptions(owner), migrations: [...migrations] }).initialize();
     try {
