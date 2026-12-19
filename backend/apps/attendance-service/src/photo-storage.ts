@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import type { Readable } from 'node:stream';
 import { Injectable } from '@nestjs/common';
 import sharp from 'sharp';
 import { MAX_PHOTO_BYTES } from '../../../libs/contracts/src/attendance.js';
@@ -9,6 +10,7 @@ import { rpcFailure } from '../../../libs/common/src/rpc.js';
 export abstract class PhotoStorage {
   abstract save(data: Buffer): Promise<string>;
   abstract remove(key: string): Promise<void>;
+  abstract read(key: string): Promise<{ stream: Readable; size: number }>;
 }
 
 @Injectable()
@@ -35,6 +37,18 @@ export class LocalPhotoStorage implements PhotoStorage {
 
   async remove(key: string) {
     await unlink(this.path(key));
+  }
+
+  async read(key: string) {
+    const file = await open(this.path(key), 'r');
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size < 1 || stat.size > MAX_PHOTO_BYTES) throw new Error('Invalid evidence file');
+      return { stream: file.createReadStream({ start: 0, end: stat.size - 1 }), size: stat.size };
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
   }
 
   private path(key: string) {

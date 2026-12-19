@@ -8,12 +8,12 @@ import type { AttendanceAction, AttendanceActor, AttendanceFailure } from '../..
 import { InternalClient } from '../../../libs/common/src/rpc.js';
 import { failure, RequireRoles, SessionGuard } from './auth-api.js';
 import type { AuthRequest } from './auth-api.js';
-import { AttendanceUploadClient } from './attendance-upload.client.js';
+import { AttendanceMediaClient } from './attendance-media.client.js';
 
 export const ATTENDANCE_CLIENT = Symbol('ATTENDANCE_CLIENT');
 const multipart = { schema: { type: 'object', required: ['photo'], properties: { photo: { type: 'string', format: 'binary', description: 'JPEG or PNG, up to 5 MiB' } } } };
 
-function attendanceError(error: unknown, correlationId: string) {
+export function attendanceError(error: unknown, correlationId: string) {
   const value = (error as { code?: string } | undefined)?.code;
   const code = value && Object.hasOwn(attendanceFailures, value) ? value as AttendanceFailure : 'SERVICE_UNAVAILABLE';
   const [status, message] = attendanceFailures[code];
@@ -40,7 +40,7 @@ export class AttendanceHttpFilter implements ExceptionFilter<HttpException> {
 @RequireRoles('EMPLOYEE')
 export class AttendanceApiController {
   constructor(@Inject(ATTENDANCE_CLIENT) private readonly attendance: InternalClient,
-    @Inject(AttendanceUploadClient) private readonly uploads: AttendanceUploadClient) {}
+    @Inject(AttendanceMediaClient) private readonly uploads: AttendanceMediaClient) {}
 
   @Get('me/today')
   @ApiOperation({ summary: 'Get your attendance state for today (Asia/Jakarta)' })
@@ -82,7 +82,7 @@ export class AttendanceApiController {
   private async submit(action: AttendanceAction, req: AuthRequest, photo?: Buffer) {
     const actor = this.actor(req);
     if (!photo?.length) throw attendanceError({ code: 'PHOTO_REQUIRED' }, req.correlationId);
-    let result: Awaited<ReturnType<AttendanceUploadClient['submit']>>;
+    let result: Awaited<ReturnType<AttendanceMediaClient['submit']>>;
     try {
       result = await this.uploads.submit(action, actor, req.correlationId, photo);
     } catch {

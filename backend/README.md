@@ -86,6 +86,19 @@ Attendance uses server timestamps in UTC and dates in `Asia/Jakarta`. Check-out 
 
 Photos are normalized to JPEG and stored in `.local/attendance-photos/` at the repository root, outside any public route. To change the folder, set `ATTENDANCE_UPLOAD_DIR` to an absolute path or a path relative to `backend/`. Back up this directory with `attendance_db` to preserve evidence. If a crash or database disconnect leaves a write's outcome unknown, the service keeps the file; verify it has no database reference before removing it.
 
+### Attendance monitoring
+
+| Method | Route | Access |
+|---|---|---|
+| GET | `/api/attendances` | HR: list submitted records, including those from inactive employees |
+| GET | `/api/attendances/me/history` | Employee: list their own records |
+| GET | `/api/attendances/:id` | HR or the record's owner: detail |
+| GET | `/api/attendances/:id/evidence/:event` | HR or the record's owner: JPEG for `check-in` or `check-out` |
+
+List and history return `{ items, page, limit, total }` and take `page` (default 1), `limit` (default 20, max 100), and inclusive `from`/`to` dates (`YYYY-MM-DD`, Jakarta time). The HR list also accepts `search` (employee number, name, or department), `department`, and `status` (`CHECKED_IN`, `COMPLETED`, or `INCOMPLETE`). A record with no check-out becomes `INCOMPLETE` after its Jakarta date ends.
+
+Results use the employee snapshot from check-in. Photo bytes require a bearer token; responses are marked `private, no-store`. Missing photos and other employees' records return `404`. In Swagger, authorize as HR to list records and copy a record ID into the detail and evidence requests. For a quick access check, retry those requests as the owner and as a different employee.
+
 ## 4. Verify
 
 ```sh

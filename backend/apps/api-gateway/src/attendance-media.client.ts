@@ -1,16 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:https';
+import type { IncomingMessage } from 'node:http';
 import { Injectable } from '@nestjs/common';
 import { port, secret } from '../../../libs/common/src/config.js';
 import { clientTls } from '../../../libs/common/src/rpc.js';
-import type { AttendanceAction, AttendanceActor } from '../../../libs/contracts/src/attendance.js';
+import type { AttendanceAction, AttendanceActor, MonitoringActor } from '../../../libs/contracts/src/attendance.js';
 
 @Injectable()
-export class AttendanceUploadClient {
+export class AttendanceMediaClient {
   private readonly key = secret('GATEWAY_ATTENDANCE_KEY');
   private readonly tls = clientTls('ATTENDANCE');
   private readonly host = process.env.ATTENDANCE_HOST ?? '127.0.0.1';
   private readonly port = port('ATTENDANCE_HTTP_PORT', 3004);
+
+  evidence(attendanceId: string, event: AttendanceAction, actor: MonitoringActor, correlationId: string, closed: AbortSignal) {
+    return new Promise<IncomingMessage>((resolve, reject) => {
+      const upstream = request({
+        ...this.tls, hostname: this.host, port: this.port, method: 'GET',
+        path: `/internal/attendance/${encodeURIComponent(attendanceId)}/evidence/${event}`,
+        signal: AbortSignal.any([closed, AbortSignal.timeout(8000)]),
+        headers: {
+          'x-internal-key': this.key, 'x-actor-role': actor.role, 'x-correlation-id': correlationId,
+          ...(actor.employeeId ? { 'x-employee-id': actor.employeeId } : {}),
+        },
+      }, (response) => {
+        response.once('error', reject);
+        resolve(response);
+      });
+      upstream.once('error', reject);
+      upstream.end();
+    });
+  }
 
   submit(action: AttendanceAction, actor: AttendanceActor, correlationId: string, photo: Buffer) {
     const boundary = randomUUID();
