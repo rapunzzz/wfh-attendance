@@ -23,7 +23,7 @@ if (!existsSync(resolve(tls, 'ca.crt'))) {
     '-subj', '/CN=WFH local CA', '-keyout', 'ca.key', '-out', 'ca.crt',
     '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign');
 }
-for (const service of ['auth', 'employee']) {
+for (const service of ['auth', 'employee', 'attendance']) {
   if (existsSync(resolve(tls, `${service}.crt`))) continue;
   writeFileSync(resolve(tls, `${service}.ext`), `subjectAltName=DNS:${service}-service\nextendedKeyUsage=serverAuth\n`);
   openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', `/CN=${service}-service`,
@@ -32,7 +32,7 @@ for (const service of ['auth', 'employee']) {
     '-set_serial', `0x${randomBytes(16).toString('hex')}`, '-days', '365', '-sha256',
     '-extfile', `${service}.ext`, '-out', `${service}.crt`);
 }
-const linkKeys = ['GATEWAY_EMPLOYEE_KEY', 'EMPLOYEE_AUTH_KEY'];
+const linkKeys = ['GATEWAY_EMPLOYEE_KEY', 'EMPLOYEE_AUTH_KEY', 'GATEWAY_ATTENDANCE_KEY', 'ATTENDANCE_EMPLOYEE_KEY'];
 if (!existsSync(env)) {
   const keys = ['DB_ADMIN_PASSWORD', 'AUTH_DB_PASSWORD', 'EMPLOYEE_DB_PASSWORD', 'ATTENDANCE_DB_PASSWORD',
     'JWT_SECRET', 'GATEWAY_AUTH_KEY', 'AUTH_EMPLOYEE_KEY', 'DEMO_PASSWORD', ...linkKeys];

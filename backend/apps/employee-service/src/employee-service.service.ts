@@ -30,6 +30,13 @@ export class EmployeeServiceService {
     return { active: employee?.employment_status === 'ACTIVE' };
   }
 
+  async attendanceSnapshot(employeeId: string) {
+    const [employee] = await this.db.query<Pick<Employee, 'employeeNumber' | 'fullName' | 'department'>[]>(`
+      SELECT employee_number AS employeeNumber, full_name AS fullName, department
+      FROM employees WHERE id = ? AND employment_status = 'ACTIVE'`, [employeeId]);
+    return employee ? { active: true, ...employee } : { active: false };
+  }
+
   async list(page: number, limit: number) {
     const [items, [count]] = await Promise.all([
       this.db.query<Employee[]>(`SELECT ${columns} FROM employees ORDER BY employee_number LIMIT ? OFFSET ?`, [limit, (page - 1) * limit]),

@@ -2,6 +2,7 @@ import { Controller, Inject, Logger } from '@nestjs/common';
 import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { z } from 'zod';
 import { EMPLOYEE_ELIGIBILITY, eligibilityInput } from '../../../libs/contracts/src/auth.js';
+import { ATTENDANCE } from '../../../libs/contracts/src/attendance.js';
 import { EMPLOYEE, createEmployee, employeeId, employeePage, hrActor, updateEmployee } from '../../../libs/contracts/src/employee.js';
 import { secret } from '../../../libs/common/src/config.js';
 import { internalRequest, rpcFailure } from '../../../libs/common/src/rpc.js';
@@ -11,9 +12,21 @@ import { EmployeeServiceService } from './employee-service.service.js';
 export class EmployeeServiceController {
   private readonly authKey = secret('AUTH_EMPLOYEE_KEY');
   private readonly gatewayKey = secret('GATEWAY_EMPLOYEE_KEY');
+  private readonly attendanceKey = secret('ATTENDANCE_EMPLOYEE_KEY');
   private readonly logger = new Logger(EmployeeServiceController.name);
 
   constructor(@Inject(EmployeeServiceService) private readonly employee: EmployeeServiceService) {}
+
+  @MessagePattern(ATTENDANCE.employeeSnapshot)
+  async attendanceSnapshot(@Payload() raw: unknown) {
+    const { input, correlationId } = internalRequest(raw, this.attendanceKey, eligibilityInput);
+    try {
+      return await this.employee.attendanceSnapshot(input.employeeId);
+    } catch {
+      this.logger.warn({ event: 'EMPLOYEE_SNAPSHOT_FAILED', correlationId });
+      throw rpcFailure('SERVICE_UNAVAILABLE');
+    }
+  }
 
   @MessagePattern(EMPLOYEE.list)
   list(@Payload() raw: unknown) {
