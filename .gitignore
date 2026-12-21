@@ -4,11 +4,21 @@ node_modules/
 # Build
 dist/
 coverage/
+*.tsbuildinfo
+.vite/
+.cache/
+playwright-report/
+test-results/
 
 # Environment
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
 # Logs
 *.log
 
@@ -21,10 +31,21 @@ mysql-data/
 .DS_Store
 Thumbs.db
 
-# Internal planning documents
+# Local AI agents, skills, and design tooling
+.agents/
+.agent/
+.claude/
+.codex/
+.cursor/
+.gemini/
+.opencode/
+.impeccable/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+opencode.json
+opencode.jsonc
+.mcp.json
 .planning/
-docs/
-
-# Local development tooling
-/backend/.agents/
-/backend/AGENTS.md
+/docs/PRODUCT.md
+/docs/auth-architecture.md

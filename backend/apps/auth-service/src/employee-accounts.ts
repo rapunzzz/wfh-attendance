@@ -1,11 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { Controller, Inject, Injectable } from '@nestjs/common';
 import { PasswordHasher } from '@nestjs/authentication';
 import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import type { EntityManager } from 'typeorm';
-import { AUTH, eligibilityInput, provisionInput } from '../../../libs/contracts/src/auth.js';
+import { AUTH, eligibilityInput, provisionInput, email as emailSchema } from '../../../libs/contracts/src/auth.js';
 import { secret } from '../../../libs/common/src/config.js';
 import { internalRequest, rpcFailure } from '../../../libs/common/src/rpc.js';
 
@@ -46,6 +46,29 @@ export class EmployeeAccounts {
     });
   }
 
+  async issue(employeeId: string, email: string) {
+    const groups = ['ABCDEFGHJKLMNPQRSTUVWXYZ','abcdefghijkmnopqrstuvwxyz','23456789','!@#$%&*+-='];
+    const pick = (s: string) => s[randomInt(s.length)];
+    const chars = [...groups.map(pick), ...Array.from({ length: 16 }, () => pick(groups.join('')))];
+    for (let i = chars.length - 1; i > 0; i--) { const j = randomInt(i + 1); [chars[i], chars[j]] = [chars[j], chars[i]]; }
+    const temporaryPassword = chars.join('');
+    const hash = await this.hasher.hash(temporaryPassword);
+    await this.db.transaction(async tx => {
+      await this.lockLifecycle(tx, employeeId);
+      const [existing] = await tx.query<{ id:string; email:string; role:string }[]>('SELECT id,email,role FROM users WHERE employee_id=? FOR UPDATE',[employeeId]);
+      if (existing && (existing.role !== 'EMPLOYEE' || existing.email !== email)) throw rpcFailure('EMAIL_EXISTS');
+      if (existing) {
+        await tx.query('UPDATE users SET password_hash=?, is_active=TRUE, must_change_password=TRUE WHERE id=?',[hash,existing.id]);
+        await tx.query('UPDATE sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL',[existing.id]);
+      } else {
+        try { await tx.query("INSERT INTO users (id,email,role,employee_id,password_hash,is_active,must_change_password) VALUES (?,?,'EMPLOYEE',?,?,TRUE,TRUE)",[randomUUID(),email,employeeId,hash]); }
+        catch (err) { if ((err as {driverError?:{code?:string}}).driverError?.code === 'ER_DUP_ENTRY') throw rpcFailure('EMAIL_EXISTS'); throw err; }
+      }
+      await tx.query('UPDATE employee_account_lifecycle SET disabled=FALSE WHERE employee_id=?',[employeeId]);
+    });
+    return { temporaryPassword };
+  }
+
   async disable(employeeId: string) {
     await this.db.transaction(async (tx) => {
       await this.lockLifecycle(tx, employeeId);
@@ -73,6 +96,13 @@ export class EmployeeAccountsController {
   private readonly key = secret('EMPLOYEE_AUTH_KEY');
 
   constructor(@Inject(EmployeeAccounts) private readonly accounts: EmployeeAccounts) {}
+
+  @MessagePattern(AUTH.issue)
+  async issue(@Payload() raw: unknown) {
+    const { input } = internalRequest(raw, this.key, eligibilityInput.extend({email:emailSchema}));
+    try { return await this.accounts.issue(input.employeeId,input.email); }
+    catch (error) { throw error instanceof RpcException ? error : rpcFailure('SERVICE_UNAVAILABLE'); }
+  }
 
   @MessagePattern(AUTH.provision)
   provision(@Payload() raw: unknown) {

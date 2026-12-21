@@ -15,7 +15,7 @@ const lifetimeSeconds = 900;
 const issuer = 'wfh-auth';
 const audience = 'wfh-api';
 
-type Account = { id: string; email: string; role: Role; employee_id: string | null; is_active: 0 | 1 };
+type Account = { id: string; email: string; role: Role; employee_id: string | null; is_active: 0 | 1; must_change_password: number };
 type LoginAccount = Account & { password_hash: string };
 const claims = z.object({ sub: id, sid: id, exp: z.number().int() });
 const eligibility = z.object({ active: z.boolean() });
@@ -33,7 +33,7 @@ export class AuthServiceService {
 
   async login(email: string, password: string, correlationId: string): Promise<LoginResult> {
     const [account] = await this.db.query<LoginAccount[]>(
-      'SELECT id, email, role, employee_id, is_active, password_hash FROM users WHERE email = ?',
+      'SELECT id, email, role, employee_id, is_active, must_change_password, password_hash FROM users WHERE email = ?',
       [email],
     );
     const passwordMatches = await this.hasher.verify(password, account?.password_hash);
@@ -74,6 +74,7 @@ export class AuthServiceService {
 
   async validate(token: string, correlationId: string): Promise<UserSummary> {
     const { account } = await this.activeSession(token);
+    if (account.must_change_password) throw rpcFailure('FORBIDDEN');
     if (!(await this.isEligible(account, correlationId))) throw rpcFailure('FORBIDDEN');
     return this.summary(account);
   }
@@ -110,7 +111,7 @@ export class AuthServiceService {
       `, [sid, account.id]);
       if (!session) throw rpcFailure('UNAUTHENTICATED');
 
-      await tx.query('UPDATE users SET password_hash = ? WHERE id = ?', [hash, account.id]);
+      await tx.query('UPDATE users SET password_hash = ?, must_change_password=FALSE WHERE id = ?', [hash, account.id]);
       await tx.query('UPDATE sessions SET revoked_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND revoked_at IS NULL',
         [account.id]);
     });
@@ -119,7 +120,7 @@ export class AuthServiceService {
   private async activeSession(token: string) {
     const { sub, sid } = await this.verify(token);
     const [account] = await this.db.query<Account[]>(`
-      SELECT u.id, u.email, u.role, u.employee_id, u.is_active FROM sessions s
+      SELECT u.id, u.email, u.role, u.employee_id, u.is_active, u.must_change_password FROM sessions s
       JOIN users u ON u.id = s.user_id
       WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > UTC_TIMESTAMP(3)
     `, [sid, sub]);
@@ -150,7 +151,7 @@ export class AuthServiceService {
   }
 
   private summary(account: Account): UserSummary {
-    return { id: account.id, email: account.email, role: account.role, employeeId: account.employee_id };
+    return { id: account.id, email: account.email, role: account.role, employeeId: account.employee_id, ...(account.must_change_password ? { mustChangePassword: true } : {}) };
   }
 
   private async audit(action: 'LOGIN' | 'LOGOUT', outcome: 'SUCCESS' | 'REJECTED' | 'UNAVAILABLE', correlationId: string, actorId?: string) {

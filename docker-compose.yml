@@ -1,19 +1,142 @@
+name: wfh-attendance
+
+x-backend: &backend
+  image: wfh-attendance-backend:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+    target: runtime
+
+x-tools: &tools
+  image: wfh-attendance-tools:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+    target: tools
+
+x-service: &service
+  <<: *backend
+  init: true
+  environment:
+    NODE_ENV: production
+    ENV_FILE: /run/wfh/app.env
+  networks: [private]
+  restart: unless-stopped
+
+x-ready: &ready
+  interval: 3s
+  timeout: 3s
+  retries: 30
+
 services:
+  setup:
+    <<: *tools
+    profiles: [tools]
+    user: root
+    network_mode: none
+    entrypoint: ["node", "/app/docker/setup.mjs"]
+    volumes:
+      - ./.local/docker:/config
+
   mysql:
     image: mysql:8.4
-    command: ["--default-time-zone=+00:00"]
+    command: ["--default-time-zone=+00:00", "--require-secure-transport=ON", "--ssl-ca=/run/wfh/ca.crt", "--ssl-cert=/run/wfh/server.crt", "--ssl-key=/run/wfh/server.key"]
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_ADMIN_PASSWORD:?Run npm run setup:local in backend first}
+      MYSQL_ROOT_PASSWORD_FILE: /run/wfh/root-password
       MYSQL_ROOT_HOST: "%"
-    ports:
-      - "127.0.0.1:${DB_PORT:-3306}:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+      - ./.local/docker/mysql:/run/wfh:ro
+    networks: [private]
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
-      interval: 3s
-      timeout: 2s
-      retries: 20
+      <<: *ready
+      test: ["CMD", "mysqladmin", "ping", "--protocol=TCP", "-h", "127.0.0.1", "--ssl-mode=REQUIRED", "--silent"]
+
+  db-init:
+    <<: *tools
+    environment:
+      ENV_FILE: /run/wfh/app.env
+    command: ["sh", "-ec", "npm run db:bootstrap && npm run db:migrate && npm run db:seed"]
+    volumes:
+      - ./.local/docker/db-init:/run/wfh:ro
+    networks: [private]
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  employee-service:
+    <<: *service
+    command: ["node", "dist/apps/employee-service/main.js"]
+    volumes:
+      - ./.local/docker/employee:/run/wfh:ro
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "node", "-e", "require('node:net').connect(3002,'127.0.0.1').on('connect',function(){this.end()}).on('error',()=>process.exit(1))"]
+
+  auth-service:
+    <<: *service
+    command: ["node", "dist/apps/auth-service/main.js"]
+    volumes:
+      - ./.local/docker/auth:/run/wfh:ro
+    depends_on:
+      employee-service:
+        condition: service_healthy
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "node", "-e", "require('node:net').connect(3001,'127.0.0.1').on('connect',function(){this.end()}).on('error',()=>process.exit(1))"]
+
+  attendance-service:
+    <<: *service
+    command: ["node", "dist/apps/attendance-service/main.js"]
+    volumes:
+      - ./.local/docker/attendance:/run/wfh:ro
+      - attendance-photos:/var/lib/wfh/photos
+    depends_on:
+      employee-service:
+        condition: service_healthy
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "node", "-e", "const net=require('node:net'); for(const port of [3003,3004])net.connect(port,'127.0.0.1').on('connect',function(){this.end()}).on('error',()=>process.exit(1))"]
+
+  gateway:
+    <<: *service
+    command: ["node", "dist/apps/api-gateway/main.js"]
+    volumes:
+      - ./.local/docker/gateway:/run/wfh:ro
+    networks: [private, edge]
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      attendance-service:
+        condition: service_healthy
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${WFH_HTTP_PORT:-8080}:8080"
+    networks: [edge]
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/portal/sign-in"]
+
+networks:
+  private:
+    internal: true
+  edge:
 
 volumes:
   mysql-data:
+  attendance-photos:

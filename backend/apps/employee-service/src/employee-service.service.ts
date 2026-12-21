@@ -5,23 +5,25 @@ import { DataSource } from 'typeorm';
 import type { EntityManager } from 'typeorm';
 import type { z } from 'zod';
 import { AUTH } from '../../../libs/contracts/src/auth.js';
-import type { createEmployee, updateEmployee } from '../../../libs/contracts/src/employee.js';
+import type { createEmployee, updateEmployee, employeePage } from '../../../libs/contracts/src/employee.js';
+import { assignment, HrCatalog } from './hr-catalog.js';
 import { InternalClient, rpcFailure } from '../../../libs/common/src/rpc.js';
 
 export const ACCOUNT_CLIENT = Symbol('ACCOUNT_CLIENT');
 type Employee = {
   id: string; employeeNumber: string; fullName: string; email: string; department: string;
-  position: string; joinedAt: string; employmentStatus: 'PENDING' | 'ACTIVE' | 'INACTIVE';
+  position: string; departmentId:string; positionId:string; joinedAt: string; employmentStatus: 'PENDING' | 'ACTIVE' | 'INACTIVE';
 };
 type Actor = { id: string; correlationId: string };
 type Action = 'CREATE' | 'ACTIVATE' | 'UPDATE' | 'DEACTIVATE';
-const columns = `id, employee_number AS employeeNumber, full_name AS fullName, email, department, position,
-  DATE_FORMAT(joined_at, '%Y-%m-%d') AS joinedAt, employment_status AS employmentStatus`;
-const editable = { fullName: 'full_name', department: 'department', position: 'position', joinedAt: 'joined_at' } as const;
+const columns = `e.id, e.employee_number AS employeeNumber, e.full_name AS fullName, e.email, d.name AS department, p.name AS position,e.department_id AS departmentId,e.position_id AS positionId,
+  DATE_FORMAT(e.joined_at, '%Y-%m-%d') AS joinedAt, e.employment_status AS employmentStatus`;
+const source = 'employees e JOIN departments d ON d.id=e.department_id JOIN positions p ON p.id=e.position_id';
 
 @Injectable()
 export class EmployeeServiceService {
-  constructor(@InjectDataSource() private readonly db: DataSource, @Inject(ACCOUNT_CLIENT) private readonly auth: InternalClient) {}
+  readonly catalog:HrCatalog;
+  constructor(@InjectDataSource() private readonly db: DataSource, @Inject(ACCOUNT_CLIENT) private readonly auth: InternalClient) { this.catalog=new HrCatalog(db); }
 
   async eligibility(employeeId: string) {
     const [employee] = await this.db.query<{ employment_status: string }[]>(
@@ -32,15 +34,21 @@ export class EmployeeServiceService {
 
   async attendanceSnapshot(employeeId: string) {
     const [employee] = await this.db.query<Pick<Employee, 'employeeNumber' | 'fullName' | 'department'>[]>(`
-      SELECT employee_number AS employeeNumber, full_name AS fullName, department
-      FROM employees WHERE id = ? AND employment_status = 'ACTIVE'`, [employeeId]);
+      SELECT e.employee_number AS employeeNumber, e.full_name AS fullName, d.name AS department
+      FROM ${source} WHERE e.id = ? AND e.employment_status = 'ACTIVE'`, [employeeId]);
     return employee ? { active: true, ...employee } : { active: false };
   }
 
-  async list(page: number, limit: number) {
+  async list(q:z.output<typeof employeePage>) {
+    const {page,limit}=q;
+    const filters:string[]=[],args:string[]=[];
+    if(q.search){filters.push('(LOCATE(?,e.full_name)>0 OR LOCATE(?,e.email)>0 OR LOCATE(?,e.employee_number)>0)');args.push(q.search,q.search,q.search);}
+    for(const [field,value] of [['e.department_id',q.departmentId],['e.position_id',q.positionId],['e.employment_status',q.status]]) if(value){filters.push(`${field}=?`);args.push(value);}
+    const where=filters.length?` WHERE ${filters.join(' AND ')}`:'';
+    const sort={employeeNumber:'e.employee_number',fullName:'e.full_name',department:'d.name',position:'p.name',employmentStatus:'e.employment_status',joinedAt:'e.joined_at'}[q.sort];
     const [items, [count]] = await Promise.all([
-      this.db.query<Employee[]>(`SELECT ${columns} FROM employees ORDER BY employee_number LIMIT ? OFFSET ?`, [limit, (page - 1) * limit]),
-      this.db.query<{ total: string | number }[]>('SELECT COUNT(*) AS total FROM employees'),
+      this.db.query<Employee[]>(`SELECT ${columns} FROM ${source}${where} ORDER BY ${sort} ${q.direction==='desc'?'DESC':'ASC'},e.id LIMIT ? OFFSET ?`, [...args,limit, (page - 1) * limit]),
+      this.db.query<{ total: string | number }[]>(`SELECT COUNT(*) AS total FROM ${source}${where}`,args),
     ]);
     return { items, page, limit, total: Number(count.total) };
   }
@@ -50,37 +58,36 @@ export class EmployeeServiceService {
   }
 
   async create(input: z.output<typeof createEmployee>, actor: Actor) {
-    const { employeeNumber, email, initialPassword, fullName, department, position, joinedAt } = input;
+    const { email, fullName, departmentId, positionId, joinedAt } = input;
     const proposedId = randomUUID();
-    let employee: Employee;
     try {
-      employee = await this.db.transaction(async (tx) => {
-        await tx.query(`INSERT INTO employees (id, employee_number, email, full_name, department, position, joined_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`, [proposedId, employeeNumber, email, fullName, department, position, joinedAt]);
+      await this.db.transaction(async (tx) => {
+        const {department,position}=await assignment(tx,departmentId,positionId);
+        await tx.query('UPDATE employee_sequence SET last_number=last_number+1 WHERE id=1');
+        const [seq]=await tx.query<{n:string}[]>('SELECT CAST(last_number AS CHAR) n FROM employee_sequence WHERE id=1');
+        const employeeNumber=`EMP-${seq.n.padStart(5,'0')}`;
+        await tx.query(`INSERT INTO employees (id, employee_number, email, full_name, department, position, joined_at,department_id,position_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?,?,?)`, [proposedId, employeeNumber, email, fullName, department, position, joinedAt,departmentId,positionId]);
         await this.audit(tx, proposedId, actor, 'CREATE');
-        return this.find(tx, proposedId);
       });
     } catch (error) {
       if ((error as { driverError?: { code?: string } }).driverError?.code !== 'ER_DUP_ENTRY') throw error;
-      const matches = await this.db.query<Employee[]>(`SELECT ${columns} FROM employees WHERE employee_number = ? OR email = ?`,
-        [employeeNumber, email]);
-      const same = matches.find((row) => row.employeeNumber === employeeNumber && row.email === email);
-      if (!same || same.employmentStatus !== 'PENDING') {
-        throw rpcFailure(matches.some((row) => row.employeeNumber === employeeNumber) ? 'EMPLOYEE_NUMBER_EXISTS' : 'EMAIL_EXISTS');
-      }
-      employee = same;
+      throw rpcFailure('EMAIL_EXISTS');
     }
 
-    const employeeId = employee.id;
-    await this.accountCommand(AUTH.provision, { employeeId, email, initialPassword }, actor, 'PROVISIONING_INCOMPLETE');
-    await this.accountCommand(AUTH.enable, { employeeId }, actor, 'PROVISIONING_INCOMPLETE');
+    return this.credentials(proposedId,'activate',actor,'PENDING');
+  }
+
+  async credentials(employeeId:string, action:'activate'|'reset-password', actor:Actor, expected?:Employee['employmentStatus']) {
     return this.db.transaction(async (tx) => {
       const current = await this.find(tx, employeeId, true);
-      if (current.employmentStatus === 'INACTIVE') throw rpcFailure('EMPLOYEE_INACTIVE');
-      if (current.employmentStatus === 'ACTIVE') return current;
-      await tx.query("UPDATE employees SET employment_status = 'ACTIVE' WHERE id = ?", [employeeId]);
-      await this.audit(tx, employeeId, actor, 'ACTIVATE');
-      return this.find(tx, employeeId);
+      if ((expected && current.employmentStatus!==expected) || (action==='reset-password') !== (current.employmentStatus==='ACTIVE')) throw rpcFailure('INVALID_TRANSITION');
+      let issued:{temporaryPassword:string};
+      try { issued=await this.auth.call(AUTH.issue,{employeeId,email:current.email},actor.correlationId); }
+      catch(err){throw rpcFailure((err as {code?:string})?.code==='EMAIL_EXISTS'?'EMAIL_EXISTS':'PROVISIONING_INCOMPLETE');}
+      await tx.query("UPDATE employees SET employment_status='ACTIVE',deactivated_at=NULL WHERE id=?",[employeeId]);
+      await this.audit(tx, employeeId, actor, action==='activate'?'ACTIVATE':'UPDATE');
+      return {employee:{...current,employmentStatus:'ACTIVE'},temporaryPassword:issued.temporaryPassword};
     });
   }
 
@@ -88,9 +95,9 @@ export class EmployeeServiceService {
     return this.db.transaction(async (tx) => {
       const existing = await this.find(tx, employeeId, true);
       if (existing.employmentStatus === 'INACTIVE') throw rpcFailure('EMPLOYEE_INACTIVE');
-      const entries = Object.entries(changes) as [keyof typeof editable, string][];
-      await tx.query(`UPDATE employees SET ${entries.map(([key]) => `${editable[key]} = ?`).join(', ')} WHERE id = ?`,
-        [...entries.map(([, value]) => value), employeeId]);
+      const next={...existing,...changes};
+      const labels=(next.departmentId!==existing.departmentId || next.positionId!==existing.positionId) ? await assignment(tx,next.departmentId,next.positionId) : existing;
+      await tx.query('UPDATE employees SET full_name=?,joined_at=?,department_id=?,position_id=?,department=?,position=? WHERE id=?',[next.fullName,next.joinedAt,next.departmentId,next.positionId,labels.department,labels.position,employeeId]);
       await this.audit(tx, employeeId, actor, 'UPDATE');
       return this.find(tx, employeeId);
     });
@@ -104,11 +111,15 @@ export class EmployeeServiceService {
       await this.audit(tx, employeeId, actor, 'DEACTIVATE');
     });
     // Repeat the Auth command even if already inactive, to recover a partial deactivation.
-    await this.accountCommand(AUTH.disable, { employeeId }, actor, 'DEACTIVATION_INCOMPLETE');
+    await this.db.transaction(async tx=>{
+      const current=await this.find(tx,employeeId,true);
+      if(current.employmentStatus!=='INACTIVE') throw rpcFailure('INVALID_TRANSITION');
+      await this.accountCommand(AUTH.disable, { employeeId }, actor, 'DEACTIVATION_INCOMPLETE');
+    });
   }
 
   private async find(tx: EntityManager, employeeId: string, lock = false) {
-    const [employee] = await tx.query<Employee[]>(`SELECT ${columns} FROM employees WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, [employeeId]);
+    const [employee] = await tx.query<Employee[]>(`SELECT ${columns} FROM ${source} WHERE e.id = ?${lock ? ' FOR UPDATE OF e' : ''}`, [employeeId]);
     if (!employee) throw rpcFailure('EMPLOYEE_NOT_FOUND');
     return employee;
   }

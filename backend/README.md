@@ -1,5 +1,7 @@
 # Backend local setup
 
+For the full application in Docker, follow the [root quick start](../README.md#quick-start-with-docker). The steps below are for running the backend directly with Node.js and a native MySQL instance.
+
 ## 1. Install and configure
 
 Use Node.js 24 LTS (24.15 or newer), npm, and OpenSSL 3 on `PATH`. Run from `backend/`:
@@ -13,14 +15,11 @@ Setup creates repository-root `.env` and `.local/tls/` with generated secrets an
 
 ## 2. Set up MySQL 8.4
 
-**Docker Compose:** From the repository root, run `docker compose up -d --wait mysql`. The container publishes MySQL only to `127.0.0.1`, and its named volume survives `docker compose down`. Set `DB_PORT` in `.env` first if port 3306 is in use. The initial root password comes from `.env` when the volume is created; changing the file later does not rotate that password.
-
 **Native MySQL:** Point `DB_HOST` and `DB_PORT` at a local development instance and set `DB_ADMIN_USER` and `DB_ADMIN_PASSWORD` to its administrator credentials. Leave `DB_ACCOUNT_HOST` at `localhost` for a native local server.
 
 From `backend/`, run:
 
 ```sh
-# With Compose, set DB_ACCOUNT_HOST=% in the root .env before bootstrap.
 npm run db:bootstrap
 npm run db:migrate
 npm run db:seed
@@ -64,13 +63,19 @@ All employee routes require `HR_ADMIN`.
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/employees?page=1&limit=20` | List employees, including pending and inactive profiles |
+| GET | `/api/employees?page=1&limit=20` | List employees with `search`, `departmentId`, `positionId`, `status`, `sort`, and `direction` |
 | GET | `/api/employees/:id` | Read an employee profile |
-| POST | `/api/employees` | Create a profile and an employee login using `initialPassword` (12–256 characters) |
-| PATCH | `/api/employees/:id` | Update `fullName`, `department`, `position`, or `joinedAt` |
+| POST | `/api/employees` | Create with `fullName`, `email`, `departmentId`, `positionId`, and `joinedAt`; returns `{ employee, temporaryPassword }` |
+| PATCH | `/api/employees/:id` | Update `fullName`, `departmentId`, `positionId`, or `joinedAt` |
 | DELETE | `/api/employees/:id` | Deactivate the employee and revoke their sessions |
+| POST | `/api/employees/:id/access/activate` | Activate a pending or inactive employee and issue temporary credentials |
+| POST | `/api/employees/:id/access/reset-password` | Issue temporary credentials for an active employee and revoke sessions |
+| GET / POST / PATCH | `/api/employees/master/{departments,positions}` (append `/:id` for PATCH) | List, create, and update master records, including status |
+| GET | `/api/employees/reports/overview` | Employment counts and department breakdown; optional `departmentId` |
 
-Use a date in `YYYY-MM-DD` format. Employee numbers are normalized to uppercase and login emails to lowercase; neither can be changed by `PATCH`. If create returns `PROVISIONING_INCOMPLETE`, retry with the same number, email, and original password. If the profile is already active, a duplicate create returns `409`; use the list to check its status. If deactivate returns `DEACTIVATION_INCOMPLETE`, repeat the same request to finish syncing the Auth account. The profile stays inactive in the meantime.
+Use a date in `YYYY-MM-DD` format. The employee service allocates `EMP-00001`-style numbers transactionally; existing numbers are preserved. Number and normalized email cannot be edited. Assignments must use an active department and a position belonging to it. Existing assignments remain when master records become inactive.
+
+Run `npm run db:migrate` before restarting all services. The employee migration builds master records from existing assignments and adds a composite foreign key; the auth migration adds `must_change_password` with a false default for existing accounts. New credentials are returned only on issuance, never through list or detail. Protected routes reject temporary-password sessions until password change, which revokes the current session and requires sign-in again. If a create or credential response is lost, check the directory: activate a pending record or reset an active account. If deactivation is incomplete, retry from the profile. Coordinate frontend and backend deployment because the create and update payloads have changed.
 
 ### Attendance API
 
@@ -87,6 +92,8 @@ Attendance uses server timestamps in UTC and dates in `Asia/Jakarta`. Check-out 
 Photos are normalized to JPEG and stored in `.local/attendance-photos/` at the repository root, outside any public route. To change the folder, set `ATTENDANCE_UPLOAD_DIR` to an absolute path or a path relative to `backend/`. Back up this directory with `attendance_db` to preserve evidence. If a crash or database disconnect leaves a write's outcome unknown, the service keeps the file; verify it has no database reference before removing it.
 
 ### Attendance monitoring
+
+Run `npm run db:migrate` before starting the updated Attendance Service. The `AttendanceRules1760000000001` migration adds schedule history and nullable per-record snapshots. HR can read and save the global WIB schedule with `GET` / `PUT /api/attendances/rules` (`{ "checkIn": "08:00", "checkOut": "17:00" }`). Changes take effect at the next Jakarta midnight. Check-in lateness counts whole seconds after five minutes of tolerance; checkout is informational. Legacy rows remain unscored. `GET /api/attendances/lateness` combines positive check-in durations per employee using the monitoring filters, before applying pagination.
 
 | Method | Route | Access |
 |---|---|---|
