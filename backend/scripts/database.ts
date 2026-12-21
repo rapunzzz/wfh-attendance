@@ -7,6 +7,9 @@ import { InitialEmployee1760000000000 } from '../apps/employee-service/src/migra
 import { EmployeeLifecycle1760000000001 } from '../apps/auth-service/src/migrations/employee-lifecycle.js';
 import { EmployeeAudit1760000000001 } from '../apps/employee-service/src/migrations/employee-audit.js';
 import { InitialAttendance1760000000000 } from '../apps/attendance-service/src/migrations/initial-attendance.js';
+import { AttendanceRules1760000000001 } from '../apps/attendance-service/src/migrations/attendance-rules.js';
+import { TemporaryPassword1760000000002 } from '../apps/auth-service/src/migrations/temporary-password.js';
+import { HrCatalog1760000000002 } from '../apps/employee-service/src/migrations/hr-catalog.js';
 import { loadEnvironment } from '../libs/common/src/config.js';
 import { databaseConnection, databaseCredentials, databaseOwners, dataSourceOptions } from '../libs/common/src/database.js';
 
@@ -46,9 +49,9 @@ async function bootstrap() {
 
 async function migrate() {
   for (const [owner, migrations] of [
-    ['AUTH', [InitialAuth1760000000000, EmployeeLifecycle1760000000001]],
-    ['EMPLOYEE', [InitialEmployee1760000000000, EmployeeAudit1760000000001]],
-    ['ATTENDANCE', [InitialAttendance1760000000000]],
+    ['AUTH', [InitialAuth1760000000000, EmployeeLifecycle1760000000001, TemporaryPassword1760000000002]],
+    ['EMPLOYEE', [InitialEmployee1760000000000, EmployeeAudit1760000000001, HrCatalog1760000000002]],
+    ['ATTENDANCE', [InitialAttendance1760000000000, AttendanceRules1760000000001]],
   ] as const) {
     const source = await new DataSource({ ...dataSourceOptions(owner), migrations: [...migrations] }).initialize();
     try {
@@ -82,8 +85,10 @@ async function seed() {
           if (existing.email !== person.email || existing.employee_number !== person.number) throw new Error('Demo employee ID conflicts with existing data');
           continue;
         }
-        await tx.query(`INSERT INTO employees (id, employee_number, email, full_name, department, position, joined_at, employment_status)
-          VALUES (?, ?, ?, ?, 'Demo', 'Demo Staff', '2025-01-01', 'ACTIVE')`,
+        await tx.query(`INSERT INTO departments (id,name) VALUES (UUID(),'Demo') ON DUPLICATE KEY UPDATE id=id`);
+        await tx.query(`INSERT INTO positions (id,department_id,name) SELECT UUID(),id,'Demo Staff' FROM departments WHERE name='Demo' ON DUPLICATE KEY UPDATE name='Demo Staff'`);
+        await tx.query(`INSERT INTO employees (id, employee_number, email, full_name, department, position, joined_at, employment_status,department_id,position_id)
+          SELECT ?,?,?,?,d.name,p.name,'2025-01-01','ACTIVE',d.id,p.id FROM departments d JOIN positions p ON p.department_id=d.id WHERE d.name='Demo' AND p.name='Demo Staff'`,
         [person.id, person.number, person.email, `Demo Employee ${index + 1}`]);
       }
     });

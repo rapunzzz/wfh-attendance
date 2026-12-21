@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiQuery, ApiTags, ApiResponse } from '@nestjs/swagger';
 import type { z } from 'zod';
-import { EMPLOYEE, createEmployee, employeeId, employeePage, updateEmployee } from '../../../libs/contracts/src/employee.js';
+import { EMPLOYEE, createEmployee, employeeId, employeePage, updateEmployee, masterPage,masterSave,masterFields,credentialAction,overviewQuery } from '../../../libs/contracts/src/employee.js';
 import type { EmployeeFailure } from '../../../libs/contracts/src/auth.js';
 import { InternalClient } from '../../../libs/common/src/rpc.js';
 import { failure, RequireRoles, SessionGuard } from './auth-api.js';
@@ -10,7 +10,7 @@ import { SwaggerBody } from './swagger-body.js';
 
 export const EMPLOYEE_CLIENT = Symbol('EMPLOYEE_CLIENT');
 const employeeErrors = new Set<EmployeeFailure>(['EMAIL_EXISTS', 'EMPLOYEE_NOT_FOUND', 'EMPLOYEE_NUMBER_EXISTS',
-  'EMPLOYEE_INACTIVE', 'PROVISIONING_INCOMPLETE', 'DEACTIVATION_INCOMPLETE']);
+  'EMPLOYEE_INACTIVE', 'PROVISIONING_INCOMPLETE', 'DEACTIVATION_INCOMPLETE','MASTER_CONFLICT','INVALID_ASSIGNMENT','INVALID_TRANSITION']);
 
 @ApiTags('Employees')
 @ApiBearerAuth()
@@ -21,6 +21,20 @@ const employeeErrors = new Set<EmployeeFailure>(['EMAIL_EXISTS', 'EMPLOYEE_NOT_F
 @RequireRoles('HR_ADMIN')
 export class EmployeeApiController {
   constructor(@Inject(EMPLOYEE_CLIENT) private readonly employee: InternalClient) {}
+
+  @Get('reports/overview')
+  overview(@Query() q:unknown,@Req() req:AuthRequest){return this.call(EMPLOYEE.overview,overviewQuery,q,req);}
+  @Get('master/:kind')
+  catalog(@Param('kind') kind:string,@Query() q:Record<string,unknown>,@Req() req:AuthRequest){return this.call(EMPLOYEE.masterList,masterPage,{...q,kind},req);}
+  @Post('master/:kind')
+  @SwaggerBody(masterFields)
+  addMaster(@Param('kind') kind:string,@Body() values:unknown,@Req() req:AuthRequest){return this.call(EMPLOYEE.masterSave,masterSave,{kind,values},req);}
+  @Patch('master/:kind/:id')
+  @SwaggerBody(masterFields)
+  editMaster(@Param('kind') kind:string,@Param('id') id:string,@Body() values:unknown,@Req() req:AuthRequest){return this.call(EMPLOYEE.masterSave,masterSave,{kind,id,values},req);}
+  @Post(':id/access/:action')
+  @HttpCode(200)
+  credentials(@Param('id') employeeId:string,@Param('action') action:string,@Req() req:AuthRequest){return this.call(EMPLOYEE.credentials,credentialAction,{employeeId,action},req);}
 
   @Get()
   @ApiQuery({ name: 'page', required: false, type: Number })

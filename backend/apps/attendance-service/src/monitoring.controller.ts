@@ -3,11 +3,12 @@ import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import type { Request } from 'express';
 import { z } from 'zod';
 import {
-  ATTENDANCE, attendanceFailures, attendanceHistoryQuery, attendanceListQuery, attendanceRecordId, evidenceEvent, monitoringActor,
+  ATTENDANCE, attendanceFailures, attendanceHistoryQuery, attendanceListQuery, attendanceRecordId, attendanceRuleInput, evidenceEvent, monitoringActor,
 } from '../../../libs/contracts/src/attendance.js';
 import { secret } from '../../../libs/common/src/config.js';
 import { internalRequest, matchesInternalKey, rpcFailure } from '../../../libs/common/src/rpc.js';
 import { MonitoringService } from './monitoring.service.js';
+const hrActor=z.object({role:z.literal('HR_ADMIN'),employeeId:z.null()}).strict();
 
 @Controller()
 export class MonitoringController {
@@ -15,6 +16,24 @@ export class MonitoringController {
   private readonly logger = new Logger(MonitoringController.name);
 
   constructor(@Inject(MonitoringService) private readonly monitoring: MonitoringService) {}
+
+  @MessagePattern(ATTENDANCE.rules)
+  rules(@Payload() raw:unknown) {
+    internalRequest(raw,this.key,z.object({actor:hrActor}).strict());
+    return this.run(()=>this.monitoring.rules());
+  }
+
+  @MessagePattern(ATTENDANCE.saveRule)
+  saveRule(@Payload() raw:unknown) {
+    const {input}=internalRequest(raw,this.key,z.object({actor:hrActor,rule:attendanceRuleInput}).strict());
+    return this.run(()=>this.monitoring.saveRule(input.rule));
+  }
+
+  @MessagePattern(ATTENDANCE.lateness)
+  lateness(@Payload() raw:unknown) {
+    const {input}=internalRequest(raw,this.key,z.object({actor:hrActor,query:attendanceListQuery}).strict());
+    return this.run(()=>this.monitoring.lateness(input.actor,input.query));
+  }
 
   @MessagePattern(ATTENDANCE.list)
   list(@Payload() raw: unknown) {

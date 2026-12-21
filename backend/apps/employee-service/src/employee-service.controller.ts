@@ -3,7 +3,7 @@ import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { z } from 'zod';
 import { EMPLOYEE_ELIGIBILITY, eligibilityInput } from '../../../libs/contracts/src/auth.js';
 import { ATTENDANCE } from '../../../libs/contracts/src/attendance.js';
-import { EMPLOYEE, createEmployee, employeeId, employeePage, hrActor, updateEmployee } from '../../../libs/contracts/src/employee.js';
+import { EMPLOYEE, createEmployee, employeeId, employeePage, hrActor, updateEmployee, credentialAction, masterPage, masterSave, overviewQuery } from '../../../libs/contracts/src/employee.js';
 import { secret } from '../../../libs/common/src/config.js';
 import { internalRequest, rpcFailure } from '../../../libs/common/src/rpc.js';
 import { EmployeeServiceService } from './employee-service.service.js';
@@ -30,8 +30,17 @@ export class EmployeeServiceController {
 
   @MessagePattern(EMPLOYEE.list)
   list(@Payload() raw: unknown) {
-    return this.hr(EMPLOYEE.list, raw, employeePage, ({ page, limit }) => this.employee.list(page, limit));
+    return this.hr(EMPLOYEE.list, raw, employeePage, q => this.employee.list(q));
   }
+
+  @MessagePattern(EMPLOYEE.credentials)
+  credentials(@Payload() raw:unknown){return this.hr(EMPLOYEE.credentials,raw,credentialAction,(q,actor)=>this.employee.credentials(q.employeeId,q.action,actor));}
+  @MessagePattern(EMPLOYEE.masterList)
+  masterList(@Payload() raw:unknown){return this.hr(EMPLOYEE.masterList,raw,masterPage,q=>this.employee.catalog.list(q));}
+  @MessagePattern(EMPLOYEE.masterSave)
+  masterSave(@Payload() raw:unknown){return this.hr(EMPLOYEE.masterSave,raw,masterSave,q=>this.employee.catalog.save(q));}
+  @MessagePattern(EMPLOYEE.overview)
+  overview(@Payload() raw:unknown){return this.hr(EMPLOYEE.overview,raw,overviewQuery,q=>this.employee.catalog.overview(q));}
 
   @MessagePattern(EMPLOYEE.get)
   get(@Payload() raw: unknown) {

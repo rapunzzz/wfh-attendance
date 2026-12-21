@@ -4,8 +4,12 @@ import { id } from './auth.js';
 export const ATTENDANCE = {
   today: 'attendance.today', employeeSnapshot: 'employee.attendance.snapshot',
   list: 'attendance.list', history: 'attendance.history', detail: 'attendance.detail',
+  rules: 'attendance.rules.get', saveRule: 'attendance.rules.save', lateness: 'attendance.lateness.list',
 } as const;
 export const ATTENDANCE_TIMEZONE = 'Asia/Jakarta';
+export const CHECK_IN_GRACE_SECONDS = 300;
+const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+export const attendanceRuleInput = z.object({checkIn:clock,checkOut:clock}).strict().refine(r=>r.checkIn<r.checkOut);
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 export const photoUploadOptions = { limits: { fileSize: MAX_PHOTO_BYTES, files: 1, fields: 0, parts: 2 } };
 export const attendanceActor = z.object({ employeeId: id, role: z.literal('EMPLOYEE') }).strict();

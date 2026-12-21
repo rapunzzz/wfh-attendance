@@ -6,6 +6,8 @@ import { ATTENDANCE, ATTENDANCE_TIMEZONE, employeeSnapshot } from '../../../libs
 import type { AttendanceAction, AttendanceFailure } from '../../../libs/contracts/src/attendance.js';
 import { InternalClient, rpcFailure } from '../../../libs/common/src/rpc.js';
 import { normalizePhoto, PhotoStorage } from './photo-storage.js';
+import { lateSeconds, nextBusinessDate, ruleFor, scheduleView } from './attendance-rules.js';
+import type { Schedule, ScheduleSnapshot } from './attendance-rules.js';
 
 export const ATTENDANCE_EMPLOYEE_CLIENT = Symbol('ATTENDANCE_EMPLOYEE_CLIENT');
 const formatter = new Intl.DateTimeFormat('en', {
@@ -17,7 +19,7 @@ export function attendanceDate(time: Date) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-type Row = {
+type Row = ScheduleSnapshot & {
   id: string; employee_id: string; employee_number_snapshot: string; employee_name_snapshot: string;
   department_snapshot: string; check_in_at: Date; check_out_at: Date | null; check_in_photo_hash: string;
 };
@@ -35,7 +37,14 @@ export class AttendanceServiceService {
   async today(employeeId: string, correlationId: string) {
     const date = attendanceDate(new Date());
     await this.eligible(employeeId, correlationId);
-    return this.view(date, await this.find(employeeId, date));
+    const row=await this.find(employeeId,date);
+    const snapshot=row?scheduleView(row):null;
+    const schedule=snapshot??(row?.check_out_at?null:await ruleFor(this.db,date));
+    // A pending rule can guide today's open checkout without changing the check-in snapshot.
+    const tomorrow = nextBusinessDate(date);
+    const pending = row && !row.check_out_at ? await ruleFor(this.db, tomorrow) : null;
+    const countdownCheckOut = pending?.effectiveDate === tomorrow ? pending.checkOut : schedule?.checkOut ?? null;
+    return { ...this.view(date,row,schedule), countdownCheckOut: row && !row.check_out_at ? countdownCheckOut : null };
   }
 
   async submit(action: AttendanceAction, employeeId: string, buffer: Buffer | undefined, correlationId: string) {
@@ -48,6 +57,8 @@ export class AttendanceServiceService {
     if (action === 'check-out' && prior?.check_out_at) throw rpcFailure('ALREADY_CHECKED_OUT');
     const { data, hash } = await normalizePhoto(buffer);
     if (prior?.check_in_photo_hash === hash) throw rpcFailure('PHOTO_MUST_BE_DISTINCT');
+    const schedule=prior?scheduleView(prior):await ruleFor(this.db,date);
+    const late=prior?prior.late_seconds:schedule?lateSeconds(date,schedule.checkIn,now):null;
 
     const key = await this.photos.save(data);
     const recordId = prior?.id ?? randomUUID();
@@ -62,8 +73,9 @@ export class AttendanceServiceService {
       } else {
         await this.db.query(`INSERT INTO attendances (id, employee_id, employee_number_snapshot,
           employee_name_snapshot, department_snapshot, attendance_date, check_in_at, check_in_photo_key,
-          check_in_photo_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [recordId, employeeId, employee.employeeNumber, employee.fullName, employee.department, date, now, key, hash, now, now]);
+          check_in_photo_hash, created_at, updated_at, scheduled_check_in, scheduled_check_out, late_seconds)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [recordId, employeeId, employee.employeeNumber, employee.fullName, employee.department, date, now, key, hash, now, now,schedule?.checkIn??null,schedule?.checkOut??null,late]);
       }
     } catch (error) {
       const driverError = (error as { driverError?: { errno?: number; code?: string } }).driverError;
@@ -84,7 +96,8 @@ export class AttendanceServiceService {
       id: recordId, employee_id: employeeId, employee_number_snapshot: employee.employeeNumber,
       employee_name_snapshot: employee.fullName, department_snapshot: employee.department,
       check_in_at: now, check_out_at: null, check_in_photo_hash: hash,
-    });
+      scheduled_check_in:schedule?.checkIn??null,scheduled_check_out:schedule?.checkOut??null,late_seconds:late,
+    },schedule);
   }
 
   private async eligible(employeeId: string, correlationId: string) {
@@ -96,20 +109,23 @@ export class AttendanceServiceService {
 
   private async find(employeeId: string, date: string) {
     const [row] = await this.db.query<Row[]>(`SELECT id, employee_id, employee_number_snapshot,
-      employee_name_snapshot, department_snapshot, check_in_at, check_out_at, check_in_photo_hash
+      employee_name_snapshot, department_snapshot, check_in_at, check_out_at, check_in_photo_hash,
+      scheduled_check_in,scheduled_check_out,late_seconds
       FROM attendances WHERE employee_id = ? AND attendance_date = ?`, [employeeId, date]);
     return row;
   }
 
-  private view(businessDate: string, row?: Row) {
+  private view(businessDate: string, row:Row|undefined, schedule:Schedule|null) {
     return {
       businessDate, timezone: ATTENDANCE_TIMEZONE,
+      schedule:schedule?{checkIn:schedule.checkIn,checkOut:schedule.checkOut}:null,
       status: row ? (row.check_out_at ? 'COMPLETED' : 'CHECKED_IN') : 'NOT_CHECKED_IN',
       attendance: row ? {
         id: row.id, employeeId: row.employee_id, employeeNumber: row.employee_number_snapshot,
         employeeName: row.employee_name_snapshot, department: row.department_snapshot,
         checkInAt: row.check_in_at.toISOString(), checkOutAt: row.check_out_at?.toISOString() ?? null,
         hasCheckInEvidence: true, hasCheckOutEvidence: Boolean(row.check_out_at),
+        lateSeconds:row.late_seconds,
       } : null,
     };
   }

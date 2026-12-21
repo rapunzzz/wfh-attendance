@@ -29,7 +29,10 @@ const failures: Record<AuthFailure | EmployeeFailure, [number, string]> = {
   EMPLOYEE_NUMBER_EXISTS: [409, 'Employee number already exists.'],
   EMAIL_EXISTS: [409, 'Email already exists.'],
   EMPLOYEE_INACTIVE: [409, 'Employee is inactive.'],
-  PROVISIONING_INCOMPLETE: [503, 'Account setup is incomplete. Retry with the same employee number and email.'],
+  MASTER_CONFLICT: [409, 'Master data name already exists.'],
+  INVALID_ASSIGNMENT: [400, 'Select an active department and matching position.'],
+  INVALID_TRANSITION: [409, 'Employee status has changed. Refresh this record.'],
+  PROVISIONING_INCOMPLETE: [503, 'Check the employee record before retrying account setup.'],
   DEACTIVATION_INCOMPLETE: [503, 'Account deactivation was not confirmed. Retry the same request.'],
 };
 

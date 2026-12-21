@@ -1,10 +1,10 @@
-import { Controller, Get, HttpException, Inject, Param, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Put, HttpException, Inject, Param, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { pipeline } from 'node:stream/promises';
 import type { Response } from 'express';
 import type { z } from 'zod';
 import {
-  ATTENDANCE, MAX_PHOTO_BYTES, attendanceHistoryQuery, attendanceListQuery, attendanceRecordId, evidenceEvent, monitoringActor,
+  ATTENDANCE, MAX_PHOTO_BYTES, attendanceHistoryQuery, attendanceListQuery, attendanceRecordId, attendanceRuleInput, evidenceEvent, monitoringActor,
 } from '../../../libs/contracts/src/attendance.js';
 import type { MonitoringActor } from '../../../libs/contracts/src/attendance.js';
 import { InternalClient } from '../../../libs/common/src/rpc.js';
@@ -35,6 +35,18 @@ export class MonitoringApiController {
   list(@Query() query: unknown, @Req() req: AuthRequest) {
     return this.call(ATTENDANCE.list, req, { query: this.parse(attendanceListQuery, query, req) });
   }
+
+  @Get('rules')
+  @RequireRoles('HR_ADMIN')
+  rules(@Req() req:AuthRequest){return this.call(ATTENDANCE.rules,req,{});}
+
+  @Put('rules')
+  @RequireRoles('HR_ADMIN')
+  saveRule(@Body() body:unknown,@Req() req:AuthRequest){return this.call(ATTENDANCE.saveRule,req,{rule:this.parse(attendanceRuleInput,body,req)});}
+
+  @Get('lateness')
+  @RequireRoles('HR_ADMIN')
+  lateness(@Query() query:unknown,@Req() req:AuthRequest){return this.call(ATTENDANCE.lateness,req,{query:this.parse(attendanceListQuery,query,req)});}
 
   @Get('me/history')
   @RequireRoles('EMPLOYEE')
