@@ -2,6 +2,19 @@
 
 An Indonesian-language portal for remote attendance. Employees check in and out with separate camera photos. HR administrators manage accounts, set attendance rules in WIB, and review attendance records and photo evidence.
 
+## Features
+
+### Employee
+- Sign in and check in or out using a separate camera photo for each event.
+- See the countdown to scheduled check-out and review personal attendance history and photo evidence.
+- Attendance dates and times are recorded by the server using Western Indonesia Time (WIB).
+
+### HR administrator
+- Create, update, activate, and deactivate employee accounts. Manage departments and job positions.
+- Issue or reset temporary passwords that employees must change before accessing the portal.
+- Set check-in and check-out schedules. Review check-in lateness after a five-minute grace period.
+- Filter attendance records and view photo evidence. Submitted attendance records are read-only for HR.
+
 ## Choose how to run the app
 
 - **Docker Compose (recommended for a quick demo):** Follow the [Docker quick start](#quick-start-with-docker) to run the frontend, backend services, and MySQL together.
